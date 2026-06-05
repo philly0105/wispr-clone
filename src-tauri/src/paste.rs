@@ -6,6 +6,7 @@ pub struct WindowHandle(pub isize);
 
 // Safe because HWND is just a pointer value used only on Windows.
 unsafe impl Send for WindowHandle {}
+unsafe impl Sync for WindowHandle {}
 
 pub fn capture_foreground() -> WindowHandle {
     #[cfg(target_os = "windows")]
