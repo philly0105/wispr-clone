@@ -2,6 +2,7 @@ pub mod audio;
 pub mod config;
 pub mod models;
 pub mod ollama;
+pub mod paste;
 pub mod transcribe;
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
