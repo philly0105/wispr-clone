@@ -27,6 +27,9 @@ fn main() {
             let menu = Menu::with_items(app, &[&open, &quit])?;
 
             TrayIconBuilder::new()
+                .icon(app.default_window_icon().cloned().unwrap_or_else(|| {
+                    tauri::image::Image::new(&[], 0, 0)
+                }))
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => {

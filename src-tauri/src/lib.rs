@@ -176,15 +176,3 @@ pub fn on_hotkey_release(app: &AppHandle) {
     });
 }
 
-pub fn run() {
-    tauri::Builder::default()
-        .manage(Arc::new(AppState::new()))
-        .invoke_handler(tauri::generate_handler![
-            commands::get_config,
-            commands::save_config,
-            commands::check_model_exists,
-            commands::download_model,
-        ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
-}
