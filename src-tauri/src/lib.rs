@@ -36,7 +36,7 @@ impl AppState {
 // Tauri commands — placed in a submodule to work around a rustc 1.96 / tauri-macros 2.6.x
 // macro-namespace conflict (E0255) that occurs when #[tauri::command] is used at the
 // lib crate root.
-mod commands {
+pub mod commands {
     use super::AppState;
     use crate::config::Config;
     use crate::models::ModelSize;
