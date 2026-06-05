@@ -20,6 +20,10 @@ impl AudioRecorder {
     }
 
     pub fn start(&mut self) -> Result<()> {
+        if self.handle.is_some() {
+            return Err(anyhow::anyhow!("Already recording"));
+        }
+
         let stop = Arc::new(AtomicBool::new(false));
         self.stop_flag = Arc::clone(&stop);
 
@@ -74,6 +78,10 @@ impl AudioRecorder {
                 .map(|frame| frame.iter().sum::<f32>() / native_channels as f32)
                 .collect();
 
+            if mono.is_empty() {
+                return mono;
+            }
+
             // Resample to 16 kHz using linear interpolation
             const TARGET_RATE: usize = 16000;
             if native_rate == TARGET_RATE {
@@ -107,6 +115,3 @@ impl AudioRecorder {
             .unwrap_or_default()
     }
 }
-
-// AudioRecorder is Send because it only contains Arc<AtomicBool> and JoinHandle, both Send.
-unsafe impl Send for AudioRecorder {}
