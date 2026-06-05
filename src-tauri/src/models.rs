@@ -59,7 +59,7 @@ pub fn download_model(size: &ModelSize) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let bytes = reqwest::blocking::get(size.download_url())?.bytes()?;
+    let bytes = reqwest::blocking::get(size.download_url())?.error_for_status()?.bytes()?;
     std::fs::write(&path, bytes)?;
     Ok(())
 }

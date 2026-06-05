@@ -43,6 +43,16 @@ fn main() {
                 })
                 .build(app)?;
 
+            if let Some(settings_win) = app.get_webview_window("settings") {
+                let settings_win_clone = settings_win.clone();
+                settings_win.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = settings_win_clone.hide();
+                    }
+                });
+            }
+
             // Position overlay at bottom-center of primary monitor
             if let Some(overlay) = app.get_webview_window("overlay") {
                 if let Some(monitor) = overlay.primary_monitor()? {
@@ -55,22 +65,18 @@ fn main() {
                 }
             }
 
-            // Register Ctrl+Win hotkey (modifier-only; Code::Unidentified as key placeholder).
-            // NOTE: runtime registration may fail on some platforms since global-hotkey
-            // requires a real key alongside modifiers. The error is logged but non-fatal so
-            // tray and overlay initialization are not affected.
             let shortcut = Shortcut::new(
-                Some(Modifiers::CONTROL | Modifiers::META),
-                Code::Unidentified,
+                Some(Modifiers::CONTROL | Modifiers::SHIFT),
+                Code::Space,
             );
 
             if let Err(e) = app.global_shortcut().on_shortcut(
                 shortcut,
                 |app, _shortcut, event| {
-                    if event.state == ShortcutState::Pressed {
-                        on_hotkey_press(app);
-                    } else {
-                        on_hotkey_release(app);
+                    match event.state {
+                        ShortcutState::Pressed => on_hotkey_press(app),
+                        ShortcutState::Released => on_hotkey_release(app),
+                        _ => {}
                     }
                 },
             ) {

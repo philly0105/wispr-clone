@@ -107,10 +107,6 @@ pub fn on_hotkey_release(app: &AppHandle) {
     }
     *recording = false;
 
-    if let Some(w) = app.get_webview_window("overlay") {
-        let _ = w.hide();
-    }
-
     let elapsed_ms = state
         .record_start
         .lock()
@@ -119,6 +115,9 @@ pub fn on_hotkey_release(app: &AppHandle) {
         .unwrap_or(0);
 
     if elapsed_ms < 300 {
+        if let Some(w) = app.get_webview_window("overlay") {
+            let _ = w.hide();
+        }
         return; // accidental press
     }
 
@@ -136,6 +135,9 @@ pub fn on_hotkey_release(app: &AppHandle) {
         if !models::model_exists(&size) {
             let _ = app.emit("model-missing", ());
             state.captured_window.lock().take();
+            if let Some(w) = app.get_webview_window("overlay") {
+                let _ = w.hide();
+            }
             if let Some(w) = app.get_webview_window("settings") {
                 let _ = w.show();
                 let _ = w.set_focus();
@@ -148,6 +150,9 @@ pub fn on_hotkey_release(app: &AppHandle) {
             Err(e) => {
                 eprintln!("Transcription error: {e}");
                 let _ = app.emit("transcription-error", e.to_string());
+                if let Some(w) = app.get_webview_window("overlay") {
+                    let _ = w.hide();
+                }
                 return;
             }
         };
@@ -172,6 +177,9 @@ pub fn on_hotkey_release(app: &AppHandle) {
             }
         }
 
+        if let Some(w) = app.get_webview_window("overlay") {
+            let _ = w.hide();
+        }
         let _ = app.emit("transcription-done", ());
     });
 }

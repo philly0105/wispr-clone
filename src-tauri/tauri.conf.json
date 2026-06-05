@@ -32,11 +32,7 @@
         "resizable": false,
         "skipTaskbar": true
       }
-    ],
-    "trayIcon": {
-      "iconPath": "icons/icon.png",
-      "iconAsTemplate": true
-    }
+    ]
   },
   "bundle": {
     "active": true,
