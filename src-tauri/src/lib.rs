@@ -135,6 +135,7 @@ pub fn on_hotkey_release(app: &AppHandle) {
 
         if !models::model_exists(&size) {
             let _ = app.emit("model-missing", ());
+            state.captured_window.lock().take();
             if let Some(w) = app.get_webview_window("settings") {
                 let _ = w.show();
                 let _ = w.set_focus();
