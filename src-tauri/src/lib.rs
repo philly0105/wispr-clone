@@ -5,16 +5,185 @@ pub mod ollama;
 pub mod paste;
 pub mod transcribe;
 
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
+use audio::AudioRecorder;
+use config::Config;
+use models::ModelSize;
+use parking_lot::Mutex;
+use paste::{capture_foreground, restore_and_paste, WindowHandle};
+use std::sync::Arc;
+use tauri::{AppHandle, Emitter, Manager};
+
+pub struct AppState {
+    pub config: Mutex<Config>,
+    pub recorder: Mutex<AudioRecorder>,
+    pub captured_window: Mutex<Option<WindowHandle>>,
+    pub recording: Mutex<bool>,
+    pub record_start: Mutex<Option<std::time::Instant>>,
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
+impl AppState {
+    pub fn new() -> Self {
+        Self {
+            config: Mutex::new(config::load().unwrap_or_default()),
+            recorder: Mutex::new(AudioRecorder::new()),
+            captured_window: Mutex::new(None),
+            recording: Mutex::new(false),
+            record_start: Mutex::new(None),
+        }
+    }
+}
+
+// Tauri commands — placed in a submodule to work around a rustc 1.96 / tauri-macros 2.6.x
+// macro-namespace conflict (E0255) that occurs when #[tauri::command] is used at the
+// lib crate root.
+mod commands {
+    use super::AppState;
+    use crate::config::Config;
+    use crate::models::ModelSize;
+    use std::sync::Arc;
+    use tauri::State;
+
+    #[tauri::command]
+    pub fn get_config(state: State<Arc<AppState>>) -> Config {
+        state.config.lock().clone()
+    }
+
+    #[tauri::command]
+    pub fn save_config(state: State<Arc<AppState>>, config: Config) -> Result<(), String> {
+        crate::config::save(&config).map_err(|e| e.to_string())?;
+        *state.config.lock() = config;
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub fn check_model_exists(model: String) -> bool {
+        ModelSize::from_str(&model)
+            .map(|m| crate::models::model_exists(&m))
+            .unwrap_or(false)
+    }
+
+    #[tauri::command]
+    pub async fn download_model(model: String) -> Result<(), String> {
+        let size =
+            ModelSize::from_str(&model).ok_or_else(|| "Invalid model name".to_string())?;
+        tauri::async_runtime::spawn_blocking(move || {
+            crate::models::download_model(&size).map_err(|e| e.to_string())
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+}
+
+// Pipeline
+
+pub fn on_hotkey_press(app: &AppHandle) {
+    let state = app.state::<Arc<AppState>>();
+    let mut recording = state.recording.lock();
+    if *recording {
+        return;
+    }
+
+    *state.captured_window.lock() = Some(capture_foreground());
+    *state.record_start.lock() = Some(std::time::Instant::now());
+
+    if let Err(e) = state.recorder.lock().start() {
+        eprintln!("Failed to start recording: {e}");
+        return;
+    }
+
+    *recording = true;
+
+    if let Some(w) = app.get_webview_window("overlay") {
+        let _ = w.show();
+    }
+    let _ = app.emit("recording-start", ());
+}
+
+pub fn on_hotkey_release(app: &AppHandle) {
+    let state = app.state::<Arc<AppState>>();
+    let mut recording = state.recording.lock();
+    if !*recording {
+        return;
+    }
+    *recording = false;
+
+    if let Some(w) = app.get_webview_window("overlay") {
+        let _ = w.hide();
+    }
+
+    let elapsed_ms = state
+        .record_start
+        .lock()
+        .as_ref()
+        .map(|t| t.elapsed().as_millis())
+        .unwrap_or(0);
+
+    if elapsed_ms < 300 {
+        return; // accidental press
+    }
+
+    let samples = state.recorder.lock().stop();
+    let config = state.config.lock().clone();
+    let app = app.clone();
+
+    let _ = app.emit("transcribing-start", ());
+
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<Arc<AppState>>();
+        let size = ModelSize::from_str(&config.model).unwrap_or(ModelSize::Base);
+        let model_path = models::model_path(&size);
+
+        if !models::model_exists(&size) {
+            let _ = app.emit("model-missing", ());
+            if let Some(w) = app.get_webview_window("settings") {
+                let _ = w.show();
+                let _ = w.set_focus();
+            }
+            return;
+        }
+
+        let transcript = match transcribe::transcribe(&model_path, &samples) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("Transcription error: {e}");
+                let _ = app.emit("transcription-error", e.to_string());
+                return;
+            }
+        };
+
+        let final_text = if config.ai_cleanup {
+            match ollama::cleanup(&transcript, &config.ollama_url) {
+                Ok(cleaned) => cleaned,
+                Err(e) => {
+                    eprintln!("Ollama error (falling back to raw): {e}");
+                    let _ = app.emit("ollama-fallback", ());
+                    transcript
+                }
+            }
+        } else {
+            transcript
+        };
+
+        let handle = state.captured_window.lock().take();
+        if let Some(h) = handle {
+            if let Err(e) = restore_and_paste(&h, &final_text) {
+                eprintln!("Paste error: {e}");
+            }
+        }
+
+        let _ = app.emit("transcription-done", ());
+    });
+}
+
 pub fn run() {
     tauri::Builder::default()
-.invoke_handler(tauri::generate_handler![greet])
+        .manage(Arc::new(AppState::new()))
+        .invoke_handler(tauri::generate_handler![
+            commands::get_config,
+            commands::save_config,
+            commands::check_model_exists,
+            commands::download_model,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
