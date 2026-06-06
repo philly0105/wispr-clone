@@ -12,7 +12,7 @@ export default function RecordingOverlay() {
   useEffect(() => {
     const cleanups: (() => void)[] = [];
 
-    listen("recording-start", () => setPhase("recording")).then((u) => cleanups.push(u));
+    listen("recording-start", () => { setPhase("recording"); setFallbackDevice(null); }).then((u) => cleanups.push(u));
     listen("transcribing-start", () => setPhase("transcribing")).then((u) => cleanups.push(u));
     listen<string>("recording-error", (e) => {
       setErrorMsg(e.payload);
