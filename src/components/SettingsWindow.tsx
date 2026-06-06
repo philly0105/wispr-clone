@@ -5,6 +5,7 @@ interface Config {
   model: string;
   ai_cleanup: boolean;
   ollama_url: string;
+  input_device: string | null;
 }
 
 const MODELS = [
@@ -19,7 +20,9 @@ export default function SettingsWindow() {
     model: "base",
     ai_cleanup: false,
     ollama_url: "http://localhost:11434",
+    input_device: null,
   });
+  const [inputDevices, setInputDevices] = useState<string[]>([]);
   const [modelOnDisk, setModelOnDisk] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState("");
@@ -27,6 +30,7 @@ export default function SettingsWindow() {
 
   useEffect(() => {
     invoke<Config>("get_config").then(setConfig);
+    invoke<string[]>("list_input_devices").then(setInputDevices);
   }, []);
 
   useEffect(() => {
@@ -64,7 +68,28 @@ export default function SettingsWindow() {
           <div className="setting-label">Hotkey</div>
           <div className="setting-desc">Hold to record</div>
         </div>
-        <kbd>Ctrl + Win</kbd>
+        <kbd>Ctrl + Shift + Space</kbd>
+      </div>
+
+      <div className="setting-row">
+        <div>
+          <div className="setting-label">Microphone</div>
+          <div className="setting-desc">Audio input device</div>
+        </div>
+        <select
+          value={config.input_device ?? ""}
+          onChange={(e) =>
+            setConfig({
+              ...config,
+              input_device: e.target.value === "" ? null : e.target.value,
+            })
+          }
+        >
+          <option value="">System Default</option>
+          {inputDevices.map((d) => (
+            <option key={d} value={d}>{d}</option>
+          ))}
+        </select>
       </div>
 
       <div className="setting-row">
