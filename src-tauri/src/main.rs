@@ -19,6 +19,7 @@ fn main() {
             wispr_clone_lib::commands::save_config,
             wispr_clone_lib::commands::check_model_exists,
             wispr_clone_lib::commands::download_model,
+            wispr_clone_lib::commands::list_input_devices,
         ])
         .setup(|app| {
             // Tray menu

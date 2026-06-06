@@ -72,6 +72,15 @@ pub mod commands {
         .await
         .map_err(|e| e.to_string())?
     }
+
+    #[tauri::command]
+    pub fn list_input_devices() -> Vec<String> {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        cpal::default_host()
+            .input_devices()
+            .map(|devices| devices.filter_map(|d| d.name().ok()).collect())
+            .unwrap_or_default()
+    }
 }
 
 // Pipeline
@@ -121,7 +130,26 @@ pub fn on_hotkey_release(app: &AppHandle) {
         return; // accidental press
     }
 
-    let samples = state.recorder.lock().stop();
+    let samples = match state.recorder.lock().stop() {
+        Ok(s) if !s.is_empty() => s,
+        Ok(_) => {
+            let msg = "No audio captured. Check Windows Settings > Privacy & Security > Microphone.";
+            eprintln!("{msg}");
+            let _ = app.emit("recording-error", msg);
+            if let Some(w) = app.get_webview_window("overlay") {
+                let _ = w.hide();
+            }
+            return;
+        }
+        Err(e) => {
+            eprintln!("Recording failed: {e}");
+            let _ = app.emit("recording-error", e.to_string());
+            if let Some(w) = app.get_webview_window("overlay") {
+                let _ = w.hide();
+            }
+            return;
+        }
+    };
     let config = state.config.lock().clone();
     let app = app.clone();
 
