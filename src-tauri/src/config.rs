@@ -7,6 +7,8 @@ pub struct Config {
     pub model: String,
     pub ai_cleanup: bool,
     pub ollama_url: String,
+    #[serde(default)]
+    pub input_device: Option<String>,
 }
 
 impl Default for Config {
@@ -15,6 +17,7 @@ impl Default for Config {
             model: "base".to_string(),
             ai_cleanup: false,
             ollama_url: "http://localhost:11434".to_string(),
+            input_device: None,
         }
     }
 }
@@ -54,6 +57,7 @@ mod tests {
             model: "small".to_string(),
             ai_cleanup: true,
             ollama_url: "http://localhost:11434".to_string(),
+            input_device: None,
         };
         let json = serde_json::to_string(&config).unwrap();
         let restored: Config = serde_json::from_str(&json).unwrap();
@@ -65,5 +69,23 @@ mod tests {
         let config = Config::default();
         assert_eq!(config.model, "base");
         assert!(!config.ai_cleanup);
+    }
+
+    #[test]
+    fn test_input_device_defaults_to_none_on_old_config() {
+        let json = r#"{"model":"base","ai_cleanup":false,"ollama_url":"http://localhost:11434"}"#;
+        let config: Config = serde_json::from_str(json).unwrap();
+        assert_eq!(config.input_device, None);
+    }
+
+    #[test]
+    fn test_input_device_round_trip() {
+        let config = Config {
+            input_device: Some("My USB Mic".to_string()),
+            ..Config::default()
+        };
+        let json = serde_json::to_string(&config).unwrap();
+        let restored: Config = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.input_device, Some("My USB Mic".to_string()));
     }
 }
