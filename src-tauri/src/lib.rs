@@ -95,7 +95,8 @@ pub fn on_hotkey_press(app: &AppHandle) {
     *state.captured_window.lock() = Some(capture_foreground());
     *state.record_start.lock() = Some(std::time::Instant::now());
 
-    if let Err(e) = state.recorder.lock().start() {
+    let device_name = state.config.lock().input_device.clone();
+    if let Err(e) = state.recorder.lock().start(device_name) {
         eprintln!("Failed to start recording: {e}");
         return;
     }
@@ -130,9 +131,8 @@ pub fn on_hotkey_release(app: &AppHandle) {
         return; // accidental press
     }
 
-    let samples = match state.recorder.lock().stop() {
-        Ok(s) if !s.is_empty() => s,
-        Ok(_) => {
+    let (samples, fell_back) = match state.recorder.lock().stop() {
+        Ok((s, _)) if s.is_empty() => {
             let msg = "No audio captured. Check Windows Settings > Privacy & Security > Microphone.";
             eprintln!("{msg}");
             let _ = app.emit("recording-error", msg);
@@ -141,6 +141,7 @@ pub fn on_hotkey_release(app: &AppHandle) {
             }
             return;
         }
+        Ok(result) => result,
         Err(e) => {
             eprintln!("Recording failed: {e}");
             let _ = app.emit("recording-error", e.to_string());
@@ -150,6 +151,11 @@ pub fn on_hotkey_release(app: &AppHandle) {
             return;
         }
     };
+
+    if fell_back {
+        let device_name = state.config.lock().input_device.clone().unwrap_or_default();
+        let _ = app.emit("device-fallback", device_name);
+    }
     let config = state.config.lock().clone();
     let app = app.clone();
 
