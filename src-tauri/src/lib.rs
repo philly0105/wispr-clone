@@ -90,13 +90,16 @@ pub mod commands {
 
 // Pipeline
 
-/// True when the transcript is just the spoken command word "enter" (ignoring
-/// case and trailing punctuation Whisper tends to add, e.g. "Enter.").
+/// True when the transcript is just the spoken command word "enter". Whisper
+/// adds varying punctuation/casing/spacing (e.g. "Enter.", " enter ", "Enter!"),
+/// so compare on letters only.
 fn is_enter_command(transcript: &str) -> bool {
-    transcript
-        .trim()
-        .trim_end_matches(['.', '!', '?', ',', ' '])
-        .eq_ignore_ascii_case("enter")
+    let letters: String = transcript
+        .chars()
+        .filter(|c| c.is_alphabetic())
+        .flat_map(|c| c.to_lowercase())
+        .collect();
+    letters == "enter"
 }
 
 pub fn on_hotkey_press(app: &AppHandle) {
