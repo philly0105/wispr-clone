@@ -34,5 +34,41 @@ pub fn transcribe_with(ctx: &WhisperContext, samples: &[f32], language: &str) ->
         text.push_str(segment.to_str().context("Failed to decode segment text")?);
     }
 
-    Ok(text.trim().to_string())
+    Ok(strip_non_speech(&text))
+}
+
+/// Removes Whisper's non-speech annotations (e.g. `[BLANK_AUDIO]`, `(silence)`,
+/// `[Music]`) which it emits for silent or unclear audio. Anything wrapped in
+/// `[...]` or `(...)` is dropped; if nothing is left, the result is empty so the
+/// caller can treat the utterance as "nothing was said".
+fn strip_non_speech(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0u32;
+    for c in text.chars() {
+        match c {
+            '[' | '(' => depth += 1,
+            ']' | ')' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out.trim().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::strip_non_speech;
+
+    #[test]
+    fn drops_blank_audio_marker() {
+        assert_eq!(strip_non_speech("[BLANK_AUDIO]"), "");
+        assert_eq!(strip_non_speech(" (silence) "), "");
+        assert_eq!(strip_non_speech("[Music]"), "");
+    }
+
+    #[test]
+    fn keeps_real_speech() {
+        assert_eq!(strip_non_speech("hello world"), "hello world");
+        assert_eq!(strip_non_speech("[BLANK_AUDIO] hello"), "hello");
+    }
 }

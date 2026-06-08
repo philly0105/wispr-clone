@@ -21,7 +21,8 @@ pub fn capture_foreground() -> WindowHandle {
     }
 }
 
-pub fn restore_and_paste(handle: &WindowHandle, text: &str) -> Result<()> {
+/// Raises the captured window to the foreground so synthesized input lands in it.
+fn focus_window(handle: &WindowHandle) {
     #[cfg(target_os = "windows")]
     {
         use windows::Win32::Foundation::HWND;
@@ -47,6 +48,21 @@ pub fn restore_and_paste(handle: &WindowHandle, text: &str) -> Result<()> {
         }
         std::thread::sleep(std::time::Duration::from_millis(80));
     }
+    #[cfg(not(target_os = "windows"))]
+    let _ = handle;
+}
+
+/// Presses the Enter key in the captured window. Used when the user dictates the
+/// command word "enter" instead of text to paste.
+pub fn restore_and_press_enter(handle: &WindowHandle) -> Result<()> {
+    focus_window(handle);
+    let mut enigo = Enigo::new(&Settings::default())?;
+    enigo.key(Key::Return, Direction::Click)?;
+    Ok(())
+}
+
+pub fn restore_and_paste(handle: &WindowHandle, text: &str) -> Result<()> {
+    focus_window(handle);
 
     let mut clipboard = arboard::Clipboard::new()?;
     // Preserve whatever the user had on the clipboard (text only).

@@ -9,7 +9,7 @@ use audio::AudioRecorder;
 use config::Config;
 use models::ModelSize;
 use parking_lot::Mutex;
-use paste::{capture_foreground, restore_and_paste, WindowHandle};
+use paste::{capture_foreground, restore_and_paste, restore_and_press_enter, WindowHandle};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
 use whisper_rs::WhisperContext;
@@ -89,6 +89,15 @@ pub mod commands {
 }
 
 // Pipeline
+
+/// True when the transcript is just the spoken command word "enter" (ignoring
+/// case and trailing punctuation Whisper tends to add, e.g. "Enter.").
+fn is_enter_command(transcript: &str) -> bool {
+    transcript
+        .trim()
+        .trim_end_matches(['.', '!', '?', ',', ' '])
+        .eq_ignore_ascii_case("enter")
+}
 
 pub fn on_hotkey_press(app: &AppHandle) {
     let state = app.state::<Arc<AppState>>();
@@ -214,6 +223,33 @@ pub fn on_hotkey_release(app: &AppHandle) {
                 }
             }
         };
+
+        // Whisper emits nothing (after stripping its blank-audio markers) when no
+        // speech was captured — don't paste an empty string or run cleanup on it.
+        if transcript.is_empty() {
+            state.captured_window.lock().take();
+            if let Some(w) = app.get_webview_window("overlay") {
+                let _ = w.hide();
+            }
+            let _ = app.emit("transcription-done", ());
+            return;
+        }
+
+        // Voice command: saying just "enter" presses the Enter key instead of
+        // typing the word.
+        if is_enter_command(&transcript) {
+            let handle = state.captured_window.lock().take();
+            if let Some(h) = handle {
+                if let Err(e) = restore_and_press_enter(&h) {
+                    eprintln!("Enter key error: {e}");
+                }
+            }
+            if let Some(w) = app.get_webview_window("overlay") {
+                let _ = w.hide();
+            }
+            let _ = app.emit("transcription-done", ());
+            return;
+        }
 
         let final_text = if config.ai_cleanup {
             match ollama::cleanup(&transcript, &config.ollama_url, &config.ollama_model) {
