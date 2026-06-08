@@ -59,8 +59,29 @@ pub fn download_model(size: &ModelSize) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let bytes = reqwest::blocking::get(size.download_url())?.error_for_status()?.bytes()?;
-    std::fs::write(&path, bytes)?;
+
+    // Stream to a temp file so an interrupted download never leaves a partial
+    // `.bin` that `model_exists` would treat as a usable model.
+    let tmp = path.with_extension("part");
+    let mut resp = reqwest::blocking::get(size.download_url())?.error_for_status()?;
+    let expected = resp.content_length();
+
+    let mut file = std::fs::File::create(&tmp)?;
+    let written = std::io::copy(&mut resp, &mut file)?;
+    file.sync_all()?;
+    drop(file);
+
+    // Reject truncated downloads before they can masquerade as a real model.
+    if let Some(expected) = expected {
+        if written != expected {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(anyhow::anyhow!(
+                "Download incomplete: got {written} of {expected} bytes"
+            ));
+        }
+    }
+
+    std::fs::rename(&tmp, &path)?;
     Ok(())
 }
 

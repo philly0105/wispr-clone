@@ -6,6 +6,8 @@ interface Config {
   ai_cleanup: boolean;
   ollama_url: string;
   input_device: string | null;
+  language: string;
+  ollama_model: string;
 }
 
 const MODELS = [
@@ -15,12 +17,27 @@ const MODELS = [
   { value: "medium", label: "Medium", desc: "~1.5 GB · Best accuracy" },
 ];
 
+const LANGUAGES = [
+  { value: "auto", label: "Auto-detect" },
+  { value: "en",   label: "English" },
+  { value: "es",   label: "Spanish" },
+  { value: "fr",   label: "French" },
+  { value: "de",   label: "German" },
+  { value: "it",   label: "Italian" },
+  { value: "pt",   label: "Portuguese" },
+  { value: "nl",   label: "Dutch" },
+  { value: "ja",   label: "Japanese" },
+  { value: "zh",   label: "Chinese" },
+];
+
 export default function SettingsWindow() {
   const [config, setConfig] = useState<Config>({
     model: "base",
     ai_cleanup: false,
     ollama_url: "http://localhost:11434",
     input_device: null,
+    language: "en",
+    ollama_model: "llama3.2",
   });
   const [inputDevices, setInputDevices] = useState<string[]>([]);
   const [modelOnDisk, setModelOnDisk] = useState(false);
@@ -94,6 +111,21 @@ export default function SettingsWindow() {
 
       <div className="setting-row">
         <div>
+          <div className="setting-label">Language</div>
+          <div className="setting-desc">Spoken language for transcription</div>
+        </div>
+        <select
+          value={config.language}
+          onChange={(e) => setConfig({ ...config, language: e.target.value })}
+        >
+          {LANGUAGES.map((l) => (
+            <option key={l.value} value={l.value}>{l.label}</option>
+          ))}
+        </select>
+      </div>
+
+      <div className="setting-row">
+        <div>
           <div className="setting-label">Whisper Model</div>
           <div className="setting-desc">{selectedModel?.desc}</div>
         </div>
@@ -135,15 +167,26 @@ export default function SettingsWindow() {
       </div>
 
       {config.ai_cleanup && (
-        <div className="setting-row">
-          <div className="setting-label">Ollama URL</div>
-          <input
-            type="text"
-            value={config.ollama_url}
-            style={{ width: 200 }}
-            onChange={(e) => setConfig({ ...config, ollama_url: e.target.value })}
-          />
-        </div>
+        <>
+          <div className="setting-row">
+            <div className="setting-label">Ollama URL</div>
+            <input
+              type="text"
+              value={config.ollama_url}
+              style={{ width: 200 }}
+              onChange={(e) => setConfig({ ...config, ollama_url: e.target.value })}
+            />
+          </div>
+          <div className="setting-row">
+            <div className="setting-label">Ollama Model</div>
+            <input
+              type="text"
+              value={config.ollama_model}
+              style={{ width: 200 }}
+              onChange={(e) => setConfig({ ...config, ollama_model: e.target.value })}
+            />
+          </div>
+        </>
       )}
 
       <div className="setting-row save-row">

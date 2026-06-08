@@ -24,7 +24,7 @@ tauri-plugin-notification = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 cpal = "0.15"
-whisper-rs = "0.16"
+whisper-rs = { version = "0.16", features = ["vulkan"] }
 reqwest = { version = "0.12", features = ["json", "blocking"] }
 tokio = { version = "1", features = ["full"] }
 arboard = "3"
@@ -36,6 +36,7 @@ parking_lot = "0.12"
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.58", features = [
   "Win32_UI_WindowsAndMessaging",
+  "Win32_System_Threading",
   "Win32_Foundation",
 ] }
 

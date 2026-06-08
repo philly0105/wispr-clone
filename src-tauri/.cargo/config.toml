@@ -1,0 +1,5 @@
+# Vulkan whisper.cpp build nests an ExternalProject (vulkan-shaders-gen) deep
+# under target/, blowing past Windows' 260-char MAX_PATH and breaking MSBuild's
+# FileTracker. A short target dir keeps every build path under the limit.
+[build]
+target-dir = "C:/wt"

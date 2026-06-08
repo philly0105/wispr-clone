@@ -13,7 +13,7 @@ struct OllamaResponse {
     response: String,
 }
 
-pub fn cleanup(text: &str, ollama_url: &str) -> Result<String> {
+pub fn cleanup(text: &str, ollama_url: &str, ollama_model: &str) -> Result<String> {
     let url = format!("{}/api/generate", ollama_url);
     let prompt = format!(
         "Clean up this voice transcription. Fix punctuation and grammar. \
@@ -28,7 +28,7 @@ pub fn cleanup(text: &str, ollama_url: &str) -> Result<String> {
     let resp = client
         .post(&url)
         .json(&OllamaRequest {
-            model: "llama3.2",
+            model: ollama_model,
             prompt,
             stream: false,
         })
@@ -45,7 +45,7 @@ mod tests {
     #[test]
     fn test_fails_when_ollama_unreachable() {
         // Port 19999 should never have Ollama running
-        let result = cleanup("hello world", "http://localhost:19999");
+        let result = cleanup("hello world", "http://localhost:19999", "llama3.2");
         assert!(result.is_err());
     }
 

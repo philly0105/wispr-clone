@@ -9,6 +9,18 @@ pub struct Config {
     pub ollama_url: String,
     #[serde(default)]
     pub input_device: Option<String>,
+    #[serde(default = "default_language")]
+    pub language: String,
+    #[serde(default = "default_ollama_model")]
+    pub ollama_model: String,
+}
+
+fn default_language() -> String {
+    "en".to_string()
+}
+
+fn default_ollama_model() -> String {
+    "llama3.2".to_string()
 }
 
 impl Default for Config {
@@ -18,6 +30,8 @@ impl Default for Config {
             ai_cleanup: false,
             ollama_url: "http://localhost:11434".to_string(),
             input_device: None,
+            language: default_language(),
+            ollama_model: default_ollama_model(),
         }
     }
 }
@@ -58,6 +72,8 @@ mod tests {
             ai_cleanup: true,
             ollama_url: "http://localhost:11434".to_string(),
             input_device: None,
+            language: "en".to_string(),
+            ollama_model: "llama3.2".to_string(),
         };
         let json = serde_json::to_string(&config).unwrap();
         let restored: Config = serde_json::from_str(&json).unwrap();
@@ -76,6 +92,9 @@ mod tests {
         let json = r#"{"model":"base","ai_cleanup":false,"ollama_url":"http://localhost:11434"}"#;
         let config: Config = serde_json::from_str(json).unwrap();
         assert_eq!(config.input_device, None);
+        // New fields fall back to their defaults, not empty strings.
+        assert_eq!(config.language, "en");
+        assert_eq!(config.ollama_model, "llama3.2");
     }
 
     #[test]

@@ -12,6 +12,7 @@ use parking_lot::Mutex;
 use paste::{capture_foreground, restore_and_paste, WindowHandle};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager};
+use whisper_rs::WhisperContext;
 
 pub struct AppState {
     pub config: Mutex<Config>,
@@ -19,6 +20,9 @@ pub struct AppState {
     pub captured_window: Mutex<Option<WindowHandle>>,
     pub recording: Mutex<bool>,
     pub record_start: Mutex<Option<std::time::Instant>>,
+    /// Cached Whisper context keyed by model name, so the model file is loaded
+    /// from disk once and reused across dictations instead of per utterance.
+    pub whisper: Mutex<Option<(String, WhisperContext)>>,
 }
 
 impl AppState {
@@ -29,6 +33,7 @@ impl AppState {
             captured_window: Mutex::new(None),
             recording: Mutex::new(false),
             record_start: Mutex::new(None),
+            whisper: Mutex::new(None),
         }
     }
 }
@@ -179,20 +184,39 @@ pub fn on_hotkey_release(app: &AppHandle) {
             return;
         }
 
-        let transcript = match transcribe::transcribe(&model_path, &samples) {
-            Ok(t) => t,
-            Err(e) => {
-                eprintln!("Transcription error: {e}");
-                let _ = app.emit("transcription-error", e.to_string());
-                if let Some(w) = app.get_webview_window("overlay") {
-                    let _ = w.hide();
+        let transcript = {
+            let mut cache = state.whisper.lock();
+            // (Re)load the model only when missing or the user switched models.
+            let needs_load = cache.as_ref().map(|(name, _)| name != &config.model).unwrap_or(true);
+            if needs_load {
+                match transcribe::load_context(&model_path) {
+                    Ok(ctx) => *cache = Some((config.model.clone(), ctx)),
+                    Err(e) => {
+                        eprintln!("Model load error: {e}");
+                        let _ = app.emit("transcription-error", e.to_string());
+                        if let Some(w) = app.get_webview_window("overlay") {
+                            let _ = w.hide();
+                        }
+                        return;
+                    }
                 }
-                return;
+            }
+            let ctx = &cache.as_ref().unwrap().1;
+            match transcribe::transcribe_with(ctx, &samples, &config.language) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("Transcription error: {e}");
+                    let _ = app.emit("transcription-error", e.to_string());
+                    if let Some(w) = app.get_webview_window("overlay") {
+                        let _ = w.hide();
+                    }
+                    return;
+                }
             }
         };
 
         let final_text = if config.ai_cleanup {
-            match ollama::cleanup(&transcript, &config.ollama_url) {
+            match ollama::cleanup(&transcript, &config.ollama_url, &config.ollama_model) {
                 Ok(cleaned) => cleaned,
                 Err(e) => {
                     eprintln!("Ollama error (falling back to raw): {e}");

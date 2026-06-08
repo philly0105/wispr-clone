@@ -28,9 +28,9 @@ fn main() {
             let menu = Menu::with_items(app, &[&open, &quit])?;
 
             TrayIconBuilder::new()
-                .icon(app.default_window_icon().cloned().unwrap_or_else(|| {
-                    tauri::image::Image::new(&[], 0, 0)
-                }))
+                // Embed the icon at compile time so the tray is never invisible,
+                // even if the window-icon lookup returns nothing at runtime.
+                .icon(tauri::include_image!("icons/32x32.png"))
                 .menu(&menu)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => {

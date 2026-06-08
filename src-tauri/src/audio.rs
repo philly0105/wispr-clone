@@ -91,7 +91,13 @@ impl AudioRecorder {
 
             stream.play()?;
 
+            // Cap recording length so a stuck hotkey can't grow the buffer without bound.
+            const MAX_RECORDING: std::time::Duration = std::time::Duration::from_secs(300);
+            let started = std::time::Instant::now();
             while !stop.load(Ordering::Relaxed) {
+                if started.elapsed() >= MAX_RECORDING {
+                    break;
+                }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
 
@@ -114,14 +120,33 @@ impl AudioRecorder {
             }
 
             let ratio = native_rate as f64 / TARGET_RATE as f64;
-            let out_len = (mono.len() as f64 / ratio) as usize;
+
+            // Anti-alias: low-pass with a box filter sized to the decimation ratio
+            // before interpolating down, so frequencies above the 16 kHz Nyquist
+            // don't fold back as noise and hurt transcription accuracy.
+            let window = ratio.round() as usize;
+            let filtered = if window > 1 {
+                let mut out = Vec::with_capacity(mono.len());
+                let half = window / 2;
+                for i in 0..mono.len() {
+                    let lo = i.saturating_sub(half);
+                    let hi = (i + half + 1).min(mono.len());
+                    let sum: f32 = mono[lo..hi].iter().sum();
+                    out.push(sum / (hi - lo) as f32);
+                }
+                out
+            } else {
+                mono
+            };
+
+            let out_len = (filtered.len() as f64 / ratio) as usize;
             let mut resampled = Vec::with_capacity(out_len);
             for i in 0..out_len {
                 let src = i as f64 * ratio;
                 let lo = src.floor() as usize;
-                let hi = (lo + 1).min(mono.len() - 1);
+                let hi = (lo + 1).min(filtered.len() - 1);
                 let frac = src - src.floor();
-                resampled.push(mono[lo] * (1.0 - frac) as f32 + mono[hi] * frac as f32);
+                resampled.push(filtered[lo] * (1.0 - frac) as f32 + filtered[hi] * frac as f32);
             }
             Ok(resampled)
         });

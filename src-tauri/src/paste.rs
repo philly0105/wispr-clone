@@ -24,13 +24,33 @@ pub fn capture_foreground() -> WindowHandle {
 pub fn restore_and_paste(handle: &WindowHandle, text: &str) -> Result<()> {
     #[cfg(target_os = "windows")]
     {
-        use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::SetForegroundWindow};
-        let hwnd = HWND(handle.0 as *mut core::ffi::c_void);
-        let _ = unsafe { SetForegroundWindow(hwnd) };
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
+        };
+
+        let target = HWND(handle.0 as *mut core::ffi::c_void);
+
+        // Windows blocks background processes from raising another window unless we
+        // share input state with whatever currently owns the foreground. Attach to
+        // the *current foreground* thread (not the target), force focus, detach.
+        unsafe {
+            let our_thread = GetCurrentThreadId();
+            let fg_thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
+            let attached =
+                fg_thread != 0 && fg_thread != our_thread && AttachThreadInput(our_thread, fg_thread, true).as_bool();
+            let _ = SetForegroundWindow(target);
+            if attached {
+                let _ = AttachThreadInput(our_thread, fg_thread, false);
+            }
+        }
         std::thread::sleep(std::time::Duration::from_millis(80));
     }
 
     let mut clipboard = arboard::Clipboard::new()?;
+    // Preserve whatever the user had on the clipboard (text only).
+    let previous = clipboard.get_text().ok();
     clipboard.set_text(text)?;
     std::thread::sleep(std::time::Duration::from_millis(50));
 
@@ -38,6 +58,12 @@ pub fn restore_and_paste(handle: &WindowHandle, text: &str) -> Result<()> {
     enigo.key(Key::Control, Direction::Press)?;
     enigo.key(Key::Unicode('v'), Direction::Click)?;
     enigo.key(Key::Control, Direction::Release)?;
+
+    // Give the target app time to read the clipboard before restoring it.
+    if let Some(prev) = previous {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        let _ = clipboard.set_text(prev);
+    }
 
     Ok(())
 }
