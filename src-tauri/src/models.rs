@@ -9,6 +9,7 @@ pub enum ModelSize {
     Base,
     Small,
     Medium,
+    MediumQ5,
 }
 
 impl ModelSize {
@@ -18,6 +19,7 @@ impl ModelSize {
             ModelSize::Base => "ggml-base.bin",
             ModelSize::Small => "ggml-small.bin",
             ModelSize::Medium => "ggml-medium.bin",
+            ModelSize::MediumQ5 => "ggml-medium-q5_0.bin",
         }
     }
 
@@ -34,6 +36,7 @@ impl ModelSize {
             "base" => Some(Self::Base),
             "small" => Some(Self::Small),
             "medium" => Some(Self::Medium),
+            "medium-q5_0" => Some(Self::MediumQ5),
             _ => None,
         }
     }
@@ -93,11 +96,13 @@ mod tests {
     fn test_model_filenames() {
         assert_eq!(ModelSize::Tiny.filename(), "ggml-tiny.bin");
         assert_eq!(ModelSize::Medium.filename(), "ggml-medium.bin");
+        assert_eq!(ModelSize::MediumQ5.filename(), "ggml-medium-q5_0.bin");
     }
 
     #[test]
     fn test_from_str() {
         assert_eq!(ModelSize::from_str("tiny"), Some(ModelSize::Tiny));
+        assert_eq!(ModelSize::from_str("medium-q5_0"), Some(ModelSize::MediumQ5));
         assert_eq!(ModelSize::from_str("bogus"), None);
     }
 

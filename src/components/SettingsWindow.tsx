@@ -11,10 +11,11 @@ interface Config {
 }
 
 const MODELS = [
-  { value: "tiny",   label: "Tiny",   desc: "~75 MB · Fastest, less accurate" },
-  { value: "base",   label: "Base",   desc: "~142 MB · Good balance (recommended)" },
-  { value: "small",  label: "Small",  desc: "~466 MB · More accurate, slower" },
-  { value: "medium", label: "Medium", desc: "~1.5 GB · Best accuracy" },
+  { value: "tiny",        label: "Tiny",        desc: "75 MB · Fastest, lowest accuracy" },
+  { value: "base",        label: "Base",        desc: "142 MB · Fast, good balance (recommended)" },
+  { value: "small",       label: "Small",       desc: "466 MB · Slower, more accurate" },
+  { value: "medium-q5_0", label: "Medium Lite", desc: "539 MB · Quantized medium — near-full accuracy, faster" },
+  { value: "medium",      label: "Medium",      desc: "1.5 GB · Slowest, best accuracy" },
 ];
 
 const LANGUAGES = [
