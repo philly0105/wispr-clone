@@ -254,6 +254,40 @@ body {
 }
 .toggle input:checked + .slider::before { transform: translateX(20px); }
 
+/* text replacement rows */
+.replacement-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 0 4px;
+}
+.settings .replacement-row input[type="text"] {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.repl-arrow {
+  color: var(--text-dim);
+  font-size: 14px;
+  flex-shrink: 0;
+}
+.settings button.repl-remove {
+  flex-shrink: 0;
+  padding: 7px 12px;
+  background: transparent;
+  color: var(--text-dim);
+  border: 1px solid var(--border);
+  box-shadow: none;
+  font-size: 15px;
+  line-height: 1;
+}
+.settings button.repl-remove:hover {
+  transform: none;
+  color: #ff6b6b;
+  border-color: #ff6b6b;
+  box-shadow: none;
+}
+
 .save-row {
   margin-top: 18px;
   background: transparent;

@@ -1,6 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 
+interface Replacement {
+  from: string;
+  to: string;
+}
+
 interface Config {
   model: string;
   ai_cleanup: boolean;
@@ -8,6 +13,7 @@ interface Config {
   input_device: string | null;
   language: string;
   ollama_model: string;
+  replacements: Replacement[];
 }
 
 const MODELS = [
@@ -39,6 +45,7 @@ export default function SettingsWindow() {
     input_device: null,
     language: "en",
     ollama_model: "llama3.2",
+    replacements: [],
   });
   const [inputDevices, setInputDevices] = useState<string[]>([]);
   const [modelOnDisk, setModelOnDisk] = useState(false);
@@ -60,6 +67,26 @@ export default function SettingsWindow() {
     await invoke("save_config", { config });
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
+  }
+
+  function addReplacement() {
+    setConfig({ ...config, replacements: [...config.replacements, { from: "", to: "" }] });
+  }
+
+  function updateReplacement(i: number, field: keyof Replacement, value: string) {
+    setConfig({
+      ...config,
+      replacements: config.replacements.map((r, idx) =>
+        idx === i ? { ...r, [field]: value } : r
+      ),
+    });
+  }
+
+  function removeReplacement(i: number) {
+    setConfig({
+      ...config,
+      replacements: config.replacements.filter((_, idx) => idx !== i),
+    });
   }
 
   async function handleDownload() {
@@ -189,6 +216,35 @@ export default function SettingsWindow() {
           </div>
         </>
       )}
+
+      <div className="setting-row">
+        <div>
+          <div className="setting-label">Text Replacements</div>
+          <div className="setting-desc">Swap spoken phrases for custom text</div>
+        </div>
+        <button onClick={addReplacement}>Add</button>
+      </div>
+
+      {config.replacements.map((r, i) => (
+        <div className="replacement-row" key={i}>
+          <input
+            type="text"
+            placeholder="when I say…"
+            value={r.from}
+            onChange={(e) => updateReplacement(i, "from", e.target.value)}
+          />
+          <span className="repl-arrow">→</span>
+          <input
+            type="text"
+            placeholder="type this"
+            value={r.to}
+            onChange={(e) => updateReplacement(i, "to", e.target.value)}
+          />
+          <button className="repl-remove" onClick={() => removeReplacement(i)} title="Remove">
+            ×
+          </button>
+        </div>
+      ))}
 
       <div className="setting-row save-row">
         <div />

@@ -124,6 +124,45 @@ pub fn on_hotkey_press(app: &AppHandle) {
         let _ = w.show();
     }
     let _ = app.emit("recording-start", ());
+
+    // Spawn a polling task to monitor the physical key states on Windows.
+    // This acts as a safety valve in case the OS misses the global shortcut release event.
+    #[cfg(target_os = "windows")]
+    {
+        let app_clone = app.clone();
+        tauri::async_runtime::spawn(async move {
+            // Wait a short moment to let the user fully press the keys
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            
+            extern "system" {
+                fn GetAsyncKeyState(vkey: i32) -> i16;
+            }
+
+            loop {
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                
+                let state = app_clone.state::<Arc<AppState>>();
+                if !*state.recording.lock() {
+                    // Recording was stopped normally by on_hotkey_release
+                    break;
+                }
+
+                // Check if Ctrl (0x11), Shift (0x10), or Space (0x20) is released.
+                // If the user is no longer holding the shortcut, trigger the release handler.
+                unsafe {
+                    let ctrl_pressed = GetAsyncKeyState(0x11) < 0;
+                    let shift_pressed = GetAsyncKeyState(0x10) < 0;
+                    let space_pressed = GetAsyncKeyState(0x20) < 0;
+                    
+                    if !ctrl_pressed || !shift_pressed || !space_pressed {
+                        // Keys were physically released! Trigger the release handler.
+                        on_hotkey_release(&app_clone);
+                        break;
+                    }
+                }
+            }
+        });
+    }
 }
 
 pub fn on_hotkey_release(app: &AppHandle) {
@@ -266,6 +305,8 @@ pub fn on_hotkey_release(app: &AppHandle) {
         } else {
             transcript
         };
+
+        let final_text = config::apply_replacements(&final_text, &config.replacements);
 
         let handle = state.captured_window.lock().take();
         if let Some(h) = handle {
