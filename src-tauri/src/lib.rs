@@ -181,6 +181,7 @@ pub fn on_hotkey_release(app: &AppHandle) {
         .unwrap_or(0);
 
     if elapsed_ms < 300 {
+        let _ = state.recorder.lock().stop();
         if let Some(w) = app.get_webview_window("overlay") {
             let _ = w.hide();
         }
