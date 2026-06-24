@@ -14,6 +14,8 @@ interface Config {
   language: string;
   ollama_model: string;
   replacements: Replacement[];
+  toggle_shortcut: boolean;
+  shortcut: string;
 }
 
 const MODELS = [
@@ -37,6 +39,51 @@ const LANGUAGES = [
   { value: "zh",   label: "Chinese" },
 ];
 
+function getTauriKeyName(code: string): string {
+  if (code.startsWith("Key")) {
+    return code.slice(3).toLowerCase();
+  }
+  if (code.startsWith("Digit")) {
+    return code.slice(5).toLowerCase();
+  }
+  if (code.startsWith("NumpadDigit")) {
+    return code.slice(11).toLowerCase();
+  }
+  if (code.startsWith("F") && code.length > 1) {
+    return code.toLowerCase();
+  }
+  switch (code) {
+    case "Space": return "space";
+    case "CapsLock": return "capslock";
+    case "ArrowUp": return "arrowup";
+    case "ArrowDown": return "arrowdown";
+    case "ArrowLeft": return "arrowleft";
+    case "ArrowRight": return "arrowright";
+    case "Enter": return "enter";
+    case "Escape": return "escape";
+    case "Backspace": return "backspace";
+    case "Tab": return "tab";
+    case "Comma": return "comma";
+    case "Period": return "period";
+    case "Slash": return "slash";
+    case "Backslash": return "backslash";
+    case "Minus": return "minus";
+    case "Equal": return "equal";
+    case "Semicolon": return "semicolon";
+    case "Quote": return "quote";
+    case "Backquote": return "backquote";
+    case "BracketLeft": return "bracketleft";
+    case "BracketRight": return "bracketright";
+    case "PageUp": return "pageup";
+    case "PageDown": return "pagedown";
+    case "Home": return "home";
+    case "End": return "end";
+    case "Insert": return "insert";
+    case "Delete": return "delete";
+    default: return code.toLowerCase();
+  }
+}
+
 export default function SettingsWindow() {
   const [config, setConfig] = useState<Config>({
     model: "base",
@@ -46,12 +93,16 @@ export default function SettingsWindow() {
     language: "en",
     ollama_model: "llama3.2",
     replacements: [],
+    toggle_shortcut: false,
+    shortcut: "ctrl+shift+space",
   });
   const [inputDevices, setInputDevices] = useState<string[]>([]);
   const [modelOnDisk, setModelOnDisk] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState("");
   const [saved, setSaved] = useState(false);
+  const [errorMessage, setErrorMessage] = useState("");
+  const [isRecordingHotkey, setIsRecordingHotkey] = useState(false);
 
   useEffect(() => {
     invoke<Config>("get_config").then(setConfig);
@@ -63,10 +114,56 @@ export default function SettingsWindow() {
       .then(setModelOnDisk);
   }, [config.model]);
 
+  useEffect(() => {
+    if (!isRecordingHotkey) return;
+
+    function handleKeyDown(e: KeyboardEvent) {
+      e.preventDefault();
+      e.stopPropagation();
+
+      if (e.key === "Escape") {
+        setIsRecordingHotkey(false);
+        return;
+      }
+
+      const modifiers: string[] = [];
+      if (e.ctrlKey) modifiers.push("ctrl");
+      if (e.altKey) modifiers.push("alt");
+      if (e.shiftKey) modifiers.push("shift");
+      if (e.metaKey) modifiers.push("super");
+
+      const code = e.code;
+      const isModifierOnly = [
+        "ControlLeft", "ControlRight",
+        "ShiftLeft", "ShiftRight",
+        "AltLeft", "AltRight",
+        "MetaLeft", "MetaRight"
+      ].includes(code);
+
+      if (!isModifierOnly) {
+        const key = getTauriKeyName(code);
+        const parts = [...modifiers, key];
+        const shortcutStr = parts.join("+");
+        setConfig((prev) => ({ ...prev, shortcut: shortcutStr }));
+        setIsRecordingHotkey(false);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown, true);
+    };
+  }, [isRecordingHotkey]);
+
   async function handleSave() {
-    await invoke("save_config", { config });
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    setErrorMessage("");
+    try {
+      await invoke("save_config", { config });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 2000);
+    } catch (e) {
+      setErrorMessage(String(e));
+    }
   }
 
   function addReplacement() {
@@ -111,9 +208,47 @@ export default function SettingsWindow() {
       <div className="setting-row">
         <div>
           <div className="setting-label">Hotkey</div>
-          <div className="setting-desc">Hold to record</div>
+          <div className="setting-desc">{config.toggle_shortcut ? "Toggle to record" : "Hold to record"}</div>
         </div>
-        <kbd>Ctrl + Shift + Space</kbd>
+        <kbd>{config.shortcut || "ctrl+shift+space"}</kbd>
+      </div>
+
+      <div className="setting-row">
+        <div>
+          <div className="setting-label">Customize Shortcut</div>
+          <div className="setting-desc">{isRecordingHotkey ? "Press key combination..." : "Click button and press your new keys"}</div>
+        </div>
+        <button
+          onClick={() => setIsRecordingHotkey(true)}
+          style={{
+            minWidth: 180,
+            padding: "6px 12px",
+            border: isRecordingHotkey ? "2px solid #ff4d4f" : "1px solid #444",
+            backgroundColor: isRecordingHotkey ? "#4a151b" : "#222",
+            color: "#fff",
+            borderRadius: 4,
+            cursor: "pointer",
+            fontWeight: "bold",
+            textAlign: "center"
+          }}
+        >
+          {isRecordingHotkey ? "Press keys... (Esc to cancel)" : config.shortcut || "Record Shortcut"}
+        </button>
+      </div>
+
+      <div className="setting-row">
+        <div>
+          <div className="setting-label">Toggle Hotkey Mode</div>
+          <div className="setting-desc">Press once to start, press again to stop (no need to hold)</div>
+        </div>
+        <label className="toggle">
+          <input
+            type="checkbox"
+            checked={config.toggle_shortcut}
+            onChange={(e) => setConfig({ ...config, toggle_shortcut: e.target.checked })}
+          />
+          <span className="slider" />
+        </label>
       </div>
 
       <div className="setting-row">
@@ -245,6 +380,14 @@ export default function SettingsWindow() {
           </button>
         </div>
       ))}
+
+      {errorMessage && (
+        <div className="setting-row" style={{ justifyContent: "flex-end", padding: "0 20px" }}>
+          <div style={{ color: "#ff4d4f", fontSize: 13 }}>
+            {errorMessage}
+          </div>
+        </div>
+      )}
 
       <div className="setting-row save-row">
         <div />

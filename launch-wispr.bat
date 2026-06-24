@@ -1,7 +1,7 @@
 @echo off
 rem Launches Wispr Clone in dev mode (vite + Tauri). Console stays open as the
 rem dev server; closing it stops the app.
-cd /d "C:\Users\aideo\wispr-clone"
+cd /d "C:\Users\aideo\Projects\wispr-clone"
 
 rem --- Clean up any orphaned instance from a previous run ---
 rem An old vite server squatting on port 1420 would make this launch fail with

@@ -1,5 +1,11 @@
-# Vulkan whisper.cpp build nests an ExternalProject (vulkan-shaders-gen) deep
-# under target/, blowing past Windows' 260-char MAX_PATH and breaking MSBuild's
-# FileTracker. A short target dir keeps every build path under the limit.
+# REQUIRED on Windows. The Vulkan whisper.cpp build nests an ExternalProject
+# (vulkan-shaders-gen) deep under target/, blowing past the 260-char MAX_PATH.
+# MSVC/MSBuild's FileTracker ignores the LongPathsEnabled opt-in, so a short
+# target dir is the only reliable fix (verified: building to the local target/
+# fails with C1083 / "Detecting C compiler ABI info - failed").
+#
+# Non-Windows or different drive? Override without editing this file, e.g.
+#   export CARGO_TARGET_DIR=target            (macOS/Linux)
+#   $env:CARGO_TARGET_DIR = "D:/wt"           (PowerShell)
 [build]
 target-dir = "C:/wt"

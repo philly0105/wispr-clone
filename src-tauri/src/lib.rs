@@ -54,9 +54,40 @@ pub mod commands {
     }
 
     #[tauri::command]
-    pub fn save_config(state: State<Arc<AppState>>, config: Config) -> Result<(), String> {
+    pub fn save_config(
+        app: tauri::AppHandle,
+        state: State<Arc<AppState>>,
+        config: Config,
+    ) -> Result<(), String> {
+        use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, Modifiers, Code};
+
+        let old_shortcut_str = {
+            let current = state.config.lock();
+            current.shortcut.clone()
+        };
+
+        let old_shortcut = old_shortcut_str.parse::<Shortcut>().unwrap_or_else(|_| {
+            Shortcut::new(
+                Some(Modifiers::CONTROL | Modifiers::SHIFT),
+                Code::Space,
+            )
+        });
+
+        let new_shortcut = config
+            .shortcut
+            .parse::<Shortcut>()
+            .map_err(|e| format!("Invalid shortcut format: {e}"))?;
+
         crate::config::save(&config).map_err(|e| e.to_string())?;
         *state.config.lock() = config;
+
+        if old_shortcut_str != state.config.lock().shortcut {
+            let _ = app.global_shortcut().unregister(old_shortcut);
+            if let Err(e) = app.global_shortcut().register(new_shortcut) {
+                return Err(format!("Failed to register new shortcut: {e}"));
+            }
+        }
+
         Ok(())
     }
 
@@ -129,39 +160,42 @@ pub fn on_hotkey_press(app: &AppHandle) {
     // This acts as a safety valve in case the OS misses the global shortcut release event.
     #[cfg(target_os = "windows")]
     {
-        let app_clone = app.clone();
-        tauri::async_runtime::spawn(async move {
-            // Wait a short moment to let the user fully press the keys
-            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
-            
-            extern "system" {
-                fn GetAsyncKeyState(vkey: i32) -> i16;
-            }
-
-            loop {
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let toggle_shortcut = state.config.lock().toggle_shortcut;
+        if !toggle_shortcut {
+            let app_clone = app.clone();
+            tauri::async_runtime::spawn(async move {
+                // Wait a short moment to let the user fully press the keys
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
                 
-                let state = app_clone.state::<Arc<AppState>>();
-                if !*state.recording.lock() {
-                    // Recording was stopped normally by on_hotkey_release
-                    break;
+                extern "system" {
+                    fn GetAsyncKeyState(vkey: i32) -> i16;
                 }
 
-                // Check if Ctrl (0x11), Shift (0x10), or Space (0x20) is released.
-                // If the user is no longer holding the shortcut, trigger the release handler.
-                unsafe {
-                    let ctrl_pressed = GetAsyncKeyState(0x11) < 0;
-                    let shift_pressed = GetAsyncKeyState(0x10) < 0;
-                    let space_pressed = GetAsyncKeyState(0x20) < 0;
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                     
-                    if !ctrl_pressed || !shift_pressed || !space_pressed {
-                        // Keys were physically released! Trigger the release handler.
-                        on_hotkey_release(&app_clone);
+                    let state = app_clone.state::<Arc<AppState>>();
+                    if !*state.recording.lock() {
+                        // Recording was stopped normally by on_hotkey_release
                         break;
                     }
+
+                    // Check if Ctrl (0x11), Shift (0x10), or Space (0x20) is released.
+                    // If the user is no longer holding the shortcut, trigger the release handler.
+                    unsafe {
+                        let ctrl_pressed = GetAsyncKeyState(0x11) < 0;
+                        let shift_pressed = GetAsyncKeyState(0x10) < 0;
+                        let space_pressed = GetAsyncKeyState(0x20) < 0;
+                        
+                        if !ctrl_pressed || !shift_pressed || !space_pressed {
+                            // Keys were physically released! Trigger the release handler.
+                            on_hotkey_release(&app_clone);
+                            break;
+                        }
+                    }
                 }
-            }
-        });
+            });
+        }
     }
 }
 

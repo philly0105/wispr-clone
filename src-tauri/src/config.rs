@@ -21,6 +21,10 @@ pub struct Config {
     pub ollama_model: String,
     #[serde(default)]
     pub replacements: Vec<Replacement>,
+    #[serde(default)]
+    pub toggle_shortcut: bool,
+    #[serde(default = "default_shortcut")]
+    pub shortcut: String,
 }
 
 /// Applies the user's spoken-phrase replacements to `text`. Matching is
@@ -68,6 +72,10 @@ fn default_ollama_model() -> String {
     "llama3.2".to_string()
 }
 
+fn default_shortcut() -> String {
+    "ctrl+shift+space".to_string()
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -78,6 +86,8 @@ impl Default for Config {
             language: default_language(),
             ollama_model: default_ollama_model(),
             replacements: Vec::new(),
+            toggle_shortcut: false,
+            shortcut: default_shortcut(),
         }
     }
 }
@@ -124,6 +134,8 @@ mod tests {
                 from: "my email".to_string(),
                 to: "me@example.com".to_string(),
             }],
+            toggle_shortcut: false,
+            shortcut: "ctrl+shift+space".to_string(),
         };
         let json = serde_json::to_string(&config).unwrap();
         let restored: Config = serde_json::from_str(&json).unwrap();
