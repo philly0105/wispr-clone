@@ -1,9 +1,12 @@
 pub mod audio;
 pub mod config;
+pub mod history;
 pub mod models;
 pub mod ollama;
 pub mod paste;
 pub mod transcribe;
+pub mod tray_menu;
+pub mod vad;
 
 use audio::AudioRecorder;
 use config::Config;
@@ -19,6 +22,8 @@ pub struct AppState {
     pub recorder: Mutex<AudioRecorder>,
     pub captured_window: Mutex<Option<WindowHandle>>,
     pub recording: Mutex<bool>,
+    /// True while a release→transcribe→paste pipeline is running.
+    pub processing: Mutex<bool>,
     pub record_start: Mutex<Option<std::time::Instant>>,
     /// Cached Whisper context keyed by model name, so the model file is loaded
     /// from disk once and reused across dictations instead of per utterance.
@@ -32,6 +37,7 @@ impl AppState {
             recorder: Mutex::new(AudioRecorder::new()),
             captured_window: Mutex::new(None),
             recording: Mutex::new(false),
+            processing: Mutex::new(false),
             record_start: Mutex::new(None),
             whisper: Mutex::new(None),
         }
@@ -41,12 +47,28 @@ impl AppState {
 // Tauri commands — placed in a submodule to work around a rustc 1.96 / tauri-macros 2.6.x
 // macro-namespace conflict (E0255) that occurs when #[tauri::command] is used at the
 // lib crate root.
+fn sync_autostart(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let manager = app.autolaunch();
+    if enabled {
+        manager.enable().map_err(|e| e.to_string())
+    } else if manager.is_enabled().unwrap_or(false) {
+        // disable() errors with "file not found" when no Run entry exists yet
+        manager.disable().map_err(|e| e.to_string())
+    } else {
+        Ok(())
+    }
+}
+
 pub mod commands {
     use super::AppState;
+    use super::sync_autostart;
     use crate::config::Config;
-    use crate::models::ModelSize;
+    use crate::history::HistoryEntry;
+    use crate::models::{ModelInfo, ModelSize};
+    use crate::paste;
     use std::sync::Arc;
-    use tauri::State;
+    use tauri::{AppHandle, Emitter, State};
 
     #[tauri::command]
     pub fn get_config(state: State<Arc<AppState>>) -> Config {
@@ -78,6 +100,12 @@ pub mod commands {
             .parse::<Shortcut>()
             .map_err(|e| format!("Invalid shortcut format: {e}"))?;
 
+        let old_launch_at_login = {
+            let current = state.config.lock();
+            current.launch_at_login
+        };
+        let launch_at_login = config.launch_at_login;
+
         crate::config::save(&config).map_err(|e| e.to_string())?;
         *state.config.lock() = config;
 
@@ -86,6 +114,10 @@ pub mod commands {
             if let Err(e) = app.global_shortcut().register(new_shortcut) {
                 return Err(format!("Failed to register new shortcut: {e}"));
             }
+        }
+
+        if old_launch_at_login != launch_at_login {
+            sync_autostart(&app, launch_at_login)?;
         }
 
         Ok(())
@@ -117,9 +149,81 @@ pub mod commands {
             .map(|devices| devices.filter_map(|d| d.name().ok()).collect())
             .unwrap_or_default()
     }
+
+    #[tauri::command]
+    pub fn list_models(state: State<Arc<AppState>>) -> Vec<ModelInfo> {
+        let active = state.config.lock().model.clone();
+        crate::models::list_models(&active)
+    }
+
+    #[tauri::command]
+    pub fn get_models_disk_usage() -> u64 {
+        crate::models::total_disk_usage()
+    }
+
+    #[tauri::command]
+    pub fn delete_model(
+        app: AppHandle,
+        state: State<Arc<AppState>>,
+        model: String,
+    ) -> Result<(), String> {
+        let active = state.config.lock().model.clone();
+        crate::models::delete_model(&model, &active).map_err(|e| e.to_string())?;
+        if state
+            .whisper
+            .lock()
+            .as_ref()
+            .map(|(name, _)| name == &model)
+            .unwrap_or(false)
+        {
+            *state.whisper.lock() = None;
+        }
+        let _ = app.emit("models-updated", ());
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub fn get_history() -> Vec<HistoryEntry> {
+        crate::history::list()
+    }
+
+    #[tauri::command]
+    pub fn delete_history_entry(app: AppHandle, id: String) -> Result<(), String> {
+        crate::history::delete(&id).map_err(|e| e.to_string())?;
+        let _ = crate::tray_menu::rebuild(&app);
+        let _ = app.emit("history-updated", ());
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub fn clear_history(app: AppHandle) -> Result<(), String> {
+        crate::history::clear().map_err(|e| e.to_string())?;
+        let _ = crate::tray_menu::rebuild(&app);
+        let _ = app.emit("history-updated", ());
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub fn repaste_text(text: String) -> Result<(), String> {
+        paste::paste_to_foreground(&text).map_err(|e| e.to_string())
+    }
+
+    #[tauri::command]
+    pub fn copy_to_clipboard(text: String) -> Result<(), String> {
+        paste::copy_text(&text).map_err(|e| e.to_string())
+    }
 }
 
 // Pipeline
+
+/// Clears [`AppState::processing`] when the transcribe→paste pipeline finishes.
+struct ProcessingGuard(Arc<AppState>);
+
+impl Drop for ProcessingGuard {
+    fn drop(&mut self) {
+        *self.0.processing.lock() = false;
+    }
+}
 
 /// True when the transcript is just the spoken command word "enter". Whisper
 /// adds varying punctuation/casing/spacing (e.g. "Enter.", " enter ", "Enter!"),
@@ -135,6 +239,9 @@ fn is_enter_command(transcript: &str) -> bool {
 
 pub fn on_hotkey_press(app: &AppHandle) {
     let state = app.state::<Arc<AppState>>();
+    if *state.processing.lock() {
+        return;
+    }
     let mut recording = state.recording.lock();
     if *recording {
         return;
@@ -222,16 +329,7 @@ pub fn on_hotkey_release(app: &AppHandle) {
         return; // accidental press
     }
 
-    let (samples, fell_back) = match state.recorder.lock().stop() {
-        Ok((s, _)) if s.is_empty() => {
-            let msg = "No audio captured. Check Windows Settings > Privacy & Security > Microphone.";
-            eprintln!("{msg}");
-            let _ = app.emit("recording-error", msg);
-            if let Some(w) = app.get_webview_window("overlay") {
-                let _ = w.hide();
-            }
-            return;
-        }
+    let (raw_samples, fell_back) = match state.recorder.lock().stop() {
         Ok(result) => result,
         Err(e) => {
             eprintln!("Recording failed: {e}");
@@ -243,17 +341,42 @@ pub fn on_hotkey_release(app: &AppHandle) {
         }
     };
 
+    if raw_samples.is_empty() {
+        let msg = "No audio captured. Check Windows Settings > Privacy & Security > Microphone.";
+        eprintln!("{msg}");
+        let _ = app.emit("recording-error", msg);
+        if let Some(w) = app.get_webview_window("overlay") {
+            let _ = w.hide();
+        }
+        return;
+    }
+
+    let samples = vad::trim_leading_trailing_silence(&raw_samples);
+    if samples.is_empty() {
+        // Dead air only — skip Whisper entirely.
+        state.captured_window.lock().take();
+        if let Some(w) = app.get_webview_window("overlay") {
+            let _ = w.hide();
+        }
+        let _ = app.emit("transcription-done", ());
+        return;
+    }
+
     if fell_back {
         let device_name = state.config.lock().input_device.clone().unwrap_or_default();
         let _ = app.emit("device-fallback", device_name);
     }
     let config = state.config.lock().clone();
     let app = app.clone();
+    let duration_ms = elapsed_ms as u64;
 
     let _ = app.emit("transcribing-start", ());
 
+    *state.processing.lock() = true;
+
     tauri::async_runtime::spawn(async move {
         let state = app.state::<Arc<AppState>>();
+        let _processing_guard = ProcessingGuard(Arc::clone(&state));
         let size = ModelSize::from_str(&config.model).unwrap_or(ModelSize::Base);
         let model_path = models::model_path(&size);
 
@@ -348,6 +471,11 @@ pub fn on_hotkey_release(app: &AppHandle) {
             if let Err(e) = restore_and_paste(&h, &final_text) {
                 eprintln!("Paste error: {e}");
             }
+        }
+
+        if let Ok(entry) = history::push(final_text.clone(), duration_ms) {
+            let _ = tray_menu::rebuild(&app);
+            let _ = app.emit("history-updated", entry);
         }
 
         if let Some(w) = app.get_webview_window("overlay") {

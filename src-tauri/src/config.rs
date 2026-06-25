@@ -25,6 +25,8 @@ pub struct Config {
     pub toggle_shortcut: bool,
     #[serde(default = "default_shortcut")]
     pub shortcut: String,
+    #[serde(default)]
+    pub launch_at_login: bool,
 }
 
 /// Applies the user's spoken-phrase replacements to `text`. Matching is
@@ -88,6 +90,7 @@ impl Default for Config {
             replacements: Vec::new(),
             toggle_shortcut: false,
             shortcut: default_shortcut(),
+            launch_at_login: false,
         }
     }
 }
@@ -136,6 +139,7 @@ mod tests {
             }],
             toggle_shortcut: false,
             shortcut: "ctrl+shift+space".to_string(),
+            launch_at_login: false,
         };
         let json = serde_json::to_string(&config).unwrap();
         let restored: Config = serde_json::from_str(&json).unwrap();

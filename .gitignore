@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Built binaries (release output lives in CARGO_TARGET_DIR or project root copy)
+wispr-clone.exe

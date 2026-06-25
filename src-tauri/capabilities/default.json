@@ -11,6 +11,9 @@
     "core:window:allow-center",
     "global-shortcut:allow-register",
     "global-shortcut:allow-unregister",
-    "notification:default"
+    "notification:default",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "autostart:allow-is-enabled"
   ]
 }

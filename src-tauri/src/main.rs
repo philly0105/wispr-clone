@@ -1,13 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::sync::Arc;
-use tauri::{
-    menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
-    Manager,
-};
+use tauri::Manager;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-use wispr_clone_lib::{on_hotkey_press, on_hotkey_release, AppState};
+use wispr_clone_lib::{on_hotkey_press, on_hotkey_release, tray_menu, AppState};
 
 fn main() {
     tauri::Builder::default()
@@ -31,7 +27,7 @@ fn main() {
 
                     if matches {
                         let toggle_shortcut = config.toggle_shortcut;
-                        drop(config); // Drop lock to prevent deadlocks inside hotkey press/release handlers
+                        drop(config);
 
                         match event.state {
                             ShortcutState::Pressed => {
@@ -58,6 +54,11 @@ fn main() {
                 .build(),
         )
         .plugin(tauri_plugin_notification::init())
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .app_name("Wispr Clone")
+                .build(),
+        )
         .manage(Arc::new(AppState::new()))
         .invoke_handler(tauri::generate_handler![
             wispr_clone_lib::commands::get_config,
@@ -65,27 +66,24 @@ fn main() {
             wispr_clone_lib::commands::check_model_exists,
             wispr_clone_lib::commands::download_model,
             wispr_clone_lib::commands::list_input_devices,
+            wispr_clone_lib::commands::list_models,
+            wispr_clone_lib::commands::get_models_disk_usage,
+            wispr_clone_lib::commands::delete_model,
+            wispr_clone_lib::commands::get_history,
+            wispr_clone_lib::commands::delete_history_entry,
+            wispr_clone_lib::commands::clear_history,
+            wispr_clone_lib::commands::repaste_text,
+            wispr_clone_lib::commands::copy_to_clipboard,
         ])
         .setup(|app| {
-            // Tray menu
-            let open = MenuItem::with_id(app, "open", "Open Settings", true, None::<&str>)?;
-            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &quit])?;
+            use tauri::tray::TrayIconBuilder;
 
-            TrayIconBuilder::new()
+            TrayIconBuilder::with_id("main")
                 .icon(tauri::include_image!("icons/32x32.png"))
-                .menu(&menu)
-                .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open" => {
-                        if let Some(w) = app.get_webview_window("settings") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
-                    }
-                    "quit" => app.exit(0),
-                    _ => {}
-                })
+                .on_menu_event(|app, event| tray_menu::handle_menu_event(app, event.id.as_ref()))
                 .build(app)?;
+
+            let _ = tray_menu::rebuild(&app.handle());
 
             if let Some(settings_win) = app.get_webview_window("settings") {
                 let settings_win_clone = settings_win.clone();
@@ -97,7 +95,6 @@ fn main() {
                 });
             }
 
-            // Position overlay at bottom-center of primary monitor
             if let Some(overlay) = app.get_webview_window("overlay") {
                 if let Some(monitor) = overlay.primary_monitor()? {
                     let screen = monitor.size();
@@ -110,16 +107,24 @@ fn main() {
             }
 
             let state = app.state::<Arc<AppState>>();
-            let shortcut_str = {
+            let (shortcut_str, launch_at_login) = {
                 let config = state.config.lock();
-                config.shortcut.clone()
+                (config.shortcut.clone(), config.launch_at_login)
             };
+
             let shortcut = shortcut_str.parse::<Shortcut>().unwrap_or_else(|_| {
                 Shortcut::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::Space)
             });
 
             if let Err(e) = app.global_shortcut().register(shortcut) {
                 eprintln!("Failed to register hotkey '{shortcut_str}': {e}");
+            }
+
+            use tauri_plugin_autostart::ManagerExt;
+            if launch_at_login {
+                if let Err(e) = app.autolaunch().enable() {
+                    eprintln!("Failed to enable launch at login: {e}");
+                }
             }
 
             Ok(())

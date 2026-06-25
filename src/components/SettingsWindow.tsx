@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { useCallback, useEffect, useState } from "react";
 
 interface Replacement {
   from: string;
@@ -16,6 +17,53 @@ interface Config {
   replacements: Replacement[];
   toggle_shortcut: boolean;
   shortcut: string;
+  launch_at_login: boolean;
+}
+
+interface ModelInfo {
+  id: string;
+  label: string;
+  installed: boolean;
+  size_bytes: number;
+  active: boolean;
+  speed: number;
+  accuracy: number;
+}
+
+interface HistoryEntry {
+  id: string;
+  text: string;
+  created_at: number;
+  duration_ms: number;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes === 0) return "—";
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function formatTime(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function RatingBar({ value, label }: { value: number; label: string }) {
+  return (
+    <span className="rating-cell" title={label}>
+      <span className="rating-label">{label}</span>
+      <span className="rating-bar">
+        {Array.from({ length: 5 }, (_, i) => (
+          <span key={i} className={`rating-dot ${i < value ? "on" : ""}`} />
+        ))}
+      </span>
+    </span>
+  );
 }
 
 const MODELS = [
@@ -95,19 +143,45 @@ export default function SettingsWindow() {
     replacements: [],
     toggle_shortcut: false,
     shortcut: "ctrl+shift+space",
+    launch_at_login: false,
   });
   const [inputDevices, setInputDevices] = useState<string[]>([]);
   const [modelOnDisk, setModelOnDisk] = useState(false);
+  const [models, setModels] = useState<ModelInfo[]>([]);
+  const [diskUsage, setDiskUsage] = useState(0);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState("");
   const [saved, setSaved] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
   const [isRecordingHotkey, setIsRecordingHotkey] = useState(false);
 
+  const refreshModels = useCallback(() => {
+    invoke<ModelInfo[]>("list_models").then(setModels);
+    invoke<number>("get_models_disk_usage").then(setDiskUsage);
+    invoke<boolean>("check_model_exists", { model: config.model }).then(setModelOnDisk);
+  }, [config.model]);
+
+  const refreshHistory = useCallback(() => {
+    invoke<HistoryEntry[]>("get_history").then(setHistory);
+  }, []);
+
   useEffect(() => {
     invoke<Config>("get_config").then(setConfig);
     invoke<string[]>("list_input_devices").then(setInputDevices);
-  }, []);
+    refreshHistory();
+  }, [refreshHistory]);
+
+  useEffect(() => {
+    refreshModels();
+  }, [refreshModels]);
+
+  useEffect(() => {
+    const cleanups: (() => void)[] = [];
+    listen("history-updated", () => refreshHistory()).then((u) => cleanups.push(u));
+    listen("models-updated", () => refreshModels()).then((u) => cleanups.push(u));
+    return () => cleanups.forEach((u) => u());
+  }, [refreshHistory, refreshModels]);
 
   useEffect(() => {
     invoke<boolean>("check_model_exists", { model: config.model })
@@ -192,11 +266,38 @@ export default function SettingsWindow() {
     try {
       await invoke("download_model", { model: config.model });
       setModelOnDisk(true);
+      refreshModels();
     } catch (e) {
       setDownloadError(String(e));
     } finally {
       setDownloading(false);
     }
+  }
+
+  async function handleDeleteModel(modelId: string) {
+    setErrorMessage("");
+    try {
+      await invoke("delete_model", { model: modelId });
+      refreshModels();
+    } catch (e) {
+      setErrorMessage(String(e));
+    }
+  }
+
+  async function handleCopyHistory(text: string) {
+    await invoke("copy_to_clipboard", { text });
+  }
+
+  async function handleRepaste(text: string) {
+    await invoke("repaste_text", { text });
+  }
+
+  async function handleDeleteHistory(id: string) {
+    await invoke("delete_history_entry", { id });
+  }
+
+  async function handleClearHistory() {
+    await invoke("clear_history");
   }
 
   const selectedModel = MODELS.find((m) => m.value === config.model);
@@ -314,6 +415,70 @@ export default function SettingsWindow() {
         </div>
       )}
 
+      <div className="section-header">
+        <div className="setting-label">Model Storage</div>
+        <div className="setting-desc">{formatBytes(diskUsage)} used on disk</div>
+      </div>
+
+      <div className="model-table">
+        <div className="model-table-head">
+          <span>Model</span>
+          <span>Size</span>
+          <span>Speed</span>
+          <span>Accuracy</span>
+          <span />
+        </div>
+        {models.map((m) => (
+          <div key={m.id} className={`model-table-row ${m.active ? "active" : ""} ${!m.installed ? "missing" : ""}`}>
+            <span className="model-name">
+              {m.label}
+              {m.active && <span className="active-badge">active</span>}
+            </span>
+            <span>{formatBytes(m.size_bytes)}</span>
+            <RatingBar value={m.speed} label="Speed" />
+            <RatingBar value={m.accuracy} label="Accuracy" />
+            <span>
+              {m.installed && !m.active && (
+                <button className="btn-small btn-danger" onClick={() => handleDeleteModel(m.id)}>
+                  Delete
+                </button>
+              )}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      <div className="section-header">
+        <div>
+          <div className="setting-label">Dictation History</div>
+          <div className="setting-desc">Last {history.length} transcripts · also in tray menu</div>
+        </div>
+        {history.length > 0 && (
+          <button className="btn-small" onClick={handleClearHistory}>Clear All</button>
+        )}
+      </div>
+
+      {history.length === 0 ? (
+        <div className="history-empty">No dictations yet. Hold your hotkey and speak.</div>
+      ) : (
+        <div className="history-list">
+          {history.map((entry) => (
+            <div key={entry.id} className="history-item">
+              <div className="history-meta">
+                <span>{formatTime(entry.created_at)}</span>
+                <span>{(entry.duration_ms / 1000).toFixed(1)}s recorded</span>
+              </div>
+              <div className="history-text">{entry.text}</div>
+              <div className="history-actions">
+                <button className="btn-small" onClick={() => handleCopyHistory(entry.text)}>Copy</button>
+                <button className="btn-small" onClick={() => handleRepaste(entry.text)}>Re-paste</button>
+                <button className="btn-small btn-danger" onClick={() => handleDeleteHistory(entry.id)}>Delete</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="setting-row">
         <div>
           <div className="setting-label">AI Cleanup</div>
@@ -380,6 +545,21 @@ export default function SettingsWindow() {
           </button>
         </div>
       ))}
+
+      <div className="setting-row">
+        <div>
+          <div className="setting-label">Launch at Login</div>
+          <div className="setting-desc">Start Wispr Clone when Windows signs in</div>
+        </div>
+        <label className="toggle">
+          <input
+            type="checkbox"
+            checked={config.launch_at_login}
+            onChange={(e) => setConfig({ ...config, launch_at_login: e.target.checked })}
+          />
+          <span className="slider" />
+        </label>
+      </div>
 
       {errorMessage && (
         <div className="setting-row" style={{ justifyContent: "flex-end", padding: "0 20px" }}>

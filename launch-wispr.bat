@@ -1,16 +1,19 @@
 @echo off
-rem Launches Wispr Clone in dev mode (vite + Tauri). Console stays open as the
-rem dev server; closing it stops the app.
-cd /d "C:\Users\aideo\Projects\wispr-clone"
+rem Launches the release Wispr Clone binary. Quit from the tray "Quit" menu.
+cd /d "%~dp0"
 
-rem --- Clean up any orphaned instance from a previous run ---
-rem An old vite server squatting on port 1420 would make this launch fail with
-rem "Port 1420 is already in use", so free it first.
-for /f "tokens=5" %%p in ('netstat -ano ^| findstr "LISTENING" ^| findstr ":1420"') do taskkill /F /PID %%p >nul 2>&1
+rem Prefer a local copy; fall back to the tauri build output (CARGO_TARGET_DIR).
+set "EXE=%~dp0wispr-clone.exe"
+if not exist "%EXE%" set "EXE=C:\wt\release\wispr-clone.exe"
+
+rem --- Clean up orphaned instance from a previous run ---
 taskkill /F /IM wispr-clone.exe >nul 2>&1
 
-set "VULKAN_SDK=C:\VulkanSDK\1.4.350.0"
-set "LIBCLANG_PATH=C:\Program Files\LLVM\bin"
-set "PATH=%PATH%;%VULKAN_SDK%\Bin;C:\Program Files\CMake\bin;C:\Program Files\LLVM\bin"
-title Wispr Clone (dev server - close to quit)
-call npx tauri dev
+if not exist "%EXE%" (
+  echo Release binary not found.
+  echo Expected: %~dp0wispr-clone.exe or C:\wt\release\wispr-clone.exe
+  echo Run "npm run tauri build" first.
+  exit /b 1
+)
+
+start "" "%EXE%"

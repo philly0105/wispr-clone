@@ -13,6 +13,58 @@ pub enum ModelSize {
 }
 
 impl ModelSize {
+    pub fn all() -> [ModelSize; 5] {
+        [
+            ModelSize::Tiny,
+            ModelSize::Base,
+            ModelSize::Small,
+            ModelSize::MediumQ5,
+            ModelSize::Medium,
+        ]
+    }
+
+    pub fn id(&self) -> &'static str {
+        match self {
+            ModelSize::Tiny => "tiny",
+            ModelSize::Base => "base",
+            ModelSize::Small => "small",
+            ModelSize::Medium => "medium",
+            ModelSize::MediumQ5 => "medium-q5_0",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            ModelSize::Tiny => "Tiny",
+            ModelSize::Base => "Base",
+            ModelSize::Small => "Small",
+            ModelSize::Medium => "Medium",
+            ModelSize::MediumQ5 => "Medium Lite",
+        }
+    }
+
+    /// Relative speed rating 1 (slowest) – 5 (fastest).
+    pub fn speed_rating(&self) -> u8 {
+        match self {
+            ModelSize::Tiny => 5,
+            ModelSize::Base => 4,
+            ModelSize::Small => 3,
+            ModelSize::MediumQ5 => 2,
+            ModelSize::Medium => 1,
+        }
+    }
+
+    /// Relative accuracy rating 1 (lowest) – 5 (highest).
+    pub fn accuracy_rating(&self) -> u8 {
+        match self {
+            ModelSize::Tiny => 2,
+            ModelSize::Base => 3,
+            ModelSize::Small => 4,
+            ModelSize::MediumQ5 => 4,
+            ModelSize::Medium => 5,
+        }
+    }
+
     pub fn filename(&self) -> &'static str {
         match self {
             ModelSize::Tiny => "ggml-tiny.bin",
@@ -85,6 +137,63 @@ pub fn download_model(size: &ModelSize) -> Result<()> {
     }
 
     std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelInfo {
+    pub id: String,
+    pub label: String,
+    pub installed: bool,
+    pub size_bytes: u64,
+    pub active: bool,
+    pub speed: u8,
+    pub accuracy: u8,
+}
+
+pub fn file_size(size: &ModelSize) -> u64 {
+    let path = model_path(size);
+    std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0)
+}
+
+pub fn list_models(active_id: &str) -> Vec<ModelInfo> {
+    ModelSize::all()
+        .iter()
+        .map(|m| {
+            let installed = model_exists(m);
+            ModelInfo {
+                id: m.id().to_string(),
+                label: m.label().to_string(),
+                installed,
+                size_bytes: if installed { file_size(m) } else { 0 },
+                active: m.id() == active_id,
+                speed: m.speed_rating(),
+                accuracy: m.accuracy_rating(),
+            }
+        })
+        .collect()
+}
+
+pub fn total_disk_usage() -> u64 {
+    ModelSize::all()
+        .iter()
+        .filter(|m| model_exists(m))
+        .map(|m| file_size(m))
+        .sum()
+}
+
+pub fn delete_model(model_id: &str, active_id: &str) -> Result<()> {
+    if model_id == active_id {
+        return Err(anyhow::anyhow!(
+            "Cannot delete the active model. Switch to another model first."
+        ));
+    }
+    let size = ModelSize::from_str(model_id)
+        .ok_or_else(|| anyhow::anyhow!("Unknown model: {model_id}"))?;
+    let path = model_path(&size);
+    if path.exists() {
+        std::fs::remove_file(&path)?;
+    }
     Ok(())
 }
 

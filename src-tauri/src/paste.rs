@@ -61,6 +61,18 @@ pub fn restore_and_press_enter(handle: &WindowHandle) -> Result<()> {
     Ok(())
 }
 
+/// Copies `text` to the system clipboard.
+pub fn copy_text(text: &str) -> Result<()> {
+    arboard::Clipboard::new()?.set_text(text)?;
+    Ok(())
+}
+
+/// Pastes `text` into whichever window is currently focused.
+pub fn paste_to_foreground(text: &str) -> Result<()> {
+    let handle = capture_foreground();
+    restore_and_paste(&handle, text)
+}
+
 pub fn restore_and_paste(handle: &WindowHandle, text: &str) -> Result<()> {
     focus_window(handle);
 
