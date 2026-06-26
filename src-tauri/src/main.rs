@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use tauri::Manager;
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
-use wispr_clone_lib::{on_hotkey_press, on_hotkey_release, tray_menu, AppState};
+use wispr_clone_lib::{on_hotkey_press, on_hotkey_release, parakeet, tray_menu, AppState};
 
 fn main() {
     tauri::Builder::default()
@@ -126,6 +126,8 @@ fn main() {
                     eprintln!("Failed to enable launch at login: {e}");
                 }
             }
+
+            parakeet::prewarm(app.handle().clone());
 
             Ok(())
         })

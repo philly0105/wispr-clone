@@ -3,6 +3,7 @@ pub mod config;
 pub mod history;
 pub mod models;
 pub mod ollama;
+pub mod parakeet;
 pub mod paste;
 pub mod transcribe;
 pub mod tray_menu;
@@ -28,6 +29,9 @@ pub struct AppState {
     /// Cached Whisper context keyed by model name, so the model file is loaded
     /// from disk once and reused across dictations instead of per utterance.
     pub whisper: Mutex<Option<(String, WhisperContext)>>,
+    /// Persistent Python worker for Parakeet — loads the ONNX model once and
+    /// stays alive between dictations instead of spawning a new process each time.
+    pub(crate) parakeet: Mutex<Option<parakeet::ParakeetWorker>>,
 }
 
 impl AppState {
@@ -40,6 +44,7 @@ impl AppState {
             processing: Mutex::new(false),
             record_start: Mutex::new(None),
             whisper: Mutex::new(None),
+            parakeet: Mutex::new(None),
         }
     }
 }
@@ -68,7 +73,7 @@ pub mod commands {
     use crate::models::{ModelInfo, ModelSize};
     use crate::paste;
     use std::sync::Arc;
-    use tauri::{AppHandle, Emitter, State};
+    use tauri::{AppHandle, Emitter, Manager, State};
 
     #[tauri::command]
     pub fn get_config(state: State<Arc<AppState>>) -> Config {
@@ -104,7 +109,12 @@ pub mod commands {
             let current = state.config.lock();
             current.launch_at_login
         };
+        let old_model = {
+            let current = state.config.lock();
+            current.model.clone()
+        };
         let launch_at_login = config.launch_at_login;
+        let new_model = config.model.clone();
 
         crate::config::save(&config).map_err(|e| e.to_string())?;
         *state.config.lock() = config;
@@ -118,6 +128,23 @@ pub mod commands {
 
         if old_launch_at_login != launch_at_login {
             sync_autostart(&app, launch_at_login)?;
+        }
+
+        if old_model != new_model {
+            if old_model == ModelSize::ParakeetTdtV3.id() {
+                crate::parakeet::shutdown(state.inner());
+            }
+            if new_model == ModelSize::ParakeetTdtV3.id()
+                && crate::models::model_exists(&ModelSize::ParakeetTdtV3)
+            {
+                let app_clone = app.clone();
+                std::thread::spawn(move || {
+                    let state = app_clone.state::<Arc<AppState>>();
+                    if let Err(e) = crate::parakeet::ensure_worker(&app_clone, &state) {
+                        eprintln!("Parakeet prewarm failed: {e}");
+                    }
+                });
+            }
         }
 
         Ok(())
@@ -306,6 +333,46 @@ pub fn on_hotkey_press(app: &AppHandle) {
     }
 }
 
+fn write_wav(path: &std::path::Path, samples: &[f32]) -> Result<(), std::io::Error> {
+    use std::io::Write;
+    let mut file = std::fs::File::create(path)?;
+    let sample_rate = 16000_u32;
+    let channels = 1_u16;
+    let bits_per_sample = 16_u16;
+    let byte_rate = sample_rate * channels as u32 * (bits_per_sample as u32 / 8);
+    let block_align = channels * (bits_per_sample / 8);
+    let data_size = samples.len() * 2; // 16-bit samples = 2 bytes each
+    let file_size = 36 + data_size;
+
+    // RIFF header
+    file.write_all(b"RIFF")?;
+    file.write_all(&(file_size as u32).to_le_bytes())?;
+    file.write_all(b"WAVE")?;
+
+    // fmt chunk
+    file.write_all(b"fmt ")?;
+    file.write_all(&16_u32.to_le_bytes())?; // Subchunk1Size
+    file.write_all(&1_u16.to_le_bytes())?; // AudioFormat (PCM = 1)
+    file.write_all(&channels.to_le_bytes())?;
+    file.write_all(&sample_rate.to_le_bytes())?;
+    file.write_all(&byte_rate.to_le_bytes())?;
+    file.write_all(&block_align.to_le_bytes())?;
+    file.write_all(&bits_per_sample.to_le_bytes())?;
+
+    // data chunk
+    file.write_all(b"data")?;
+    file.write_all(&(data_size as u32).to_le_bytes())?;
+
+    // Write PCM data
+    for &sample in samples {
+        let clamped = sample.clamp(-1.0, 1.0);
+        let sample_i16 = (clamped * 32767.0) as i16;
+        file.write_all(&sample_i16.to_le_bytes())?;
+    }
+
+    Ok(())
+}
+
 pub fn on_hotkey_release(app: &AppHandle) {
     let state = app.state::<Arc<AppState>>();
     let mut recording = state.recording.lock();
@@ -393,7 +460,32 @@ pub fn on_hotkey_release(app: &AppHandle) {
             return;
         }
 
-        let transcript = {
+        let transcript = if matches!(size, ModelSize::ParakeetTdtV3) {
+            let temp_wav_path = std::env::temp_dir().join("wispr_dictation.wav");
+            if let Err(e) = write_wav(&temp_wav_path, &samples) {
+                eprintln!("Failed to write temp WAV file: {e}");
+                let _ = app.emit("transcription-error", format!("WAV write error: {e}"));
+                if let Some(w) = app.get_webview_window("overlay") {
+                    let _ = w.hide();
+                }
+                return;
+            }
+
+            let transcript_result = parakeet::transcribe(&app, &state, &temp_wav_path);
+            let _ = std::fs::remove_file(&temp_wav_path);
+
+            match transcript_result {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("Parakeet transcription error: {e}");
+                    let _ = app.emit("transcription-error", e.to_string());
+                    if let Some(w) = app.get_webview_window("overlay") {
+                        let _ = w.hide();
+                    }
+                    return;
+                }
+            }
+        } else {
             let mut cache = state.whisper.lock();
             // (Re)load the model only when missing or the user switched models.
             let needs_load = cache.as_ref().map(|(name, _)| name != &config.model).unwrap_or(true);

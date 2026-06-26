@@ -72,6 +72,7 @@ const MODELS = [
   { value: "small",       label: "Small",       desc: "466 MB · Slower, more accurate" },
   { value: "medium-q5_0", label: "Medium Lite", desc: "539 MB · Quantized medium — near-full accuracy, faster" },
   { value: "medium",      label: "Medium",      desc: "1.5 GB · Slowest, best accuracy" },
+  { value: "parakeet-tdt-v3", label: "NVIDIA Parakeet v3", desc: "600 MB · Ultra-fast Conformer-TDT, multilingual ASR" },
 ];
 
 const LANGUAGES = [
