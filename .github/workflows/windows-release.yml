@@ -1,0 +1,103 @@
+name: Windows installer
+
+# Builds the Windows installer (NSIS .exe + .msi).
+# - Pull requests / manual runs: build only, installers uploaded as a workflow artifact.
+# - Pushing a tag like v0.2.0: build and attach the installers to a DRAFT GitHub Release.
+#   Nothing is public until you open the draft and press "Publish release".
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      # whisper.cpp defaults to -march=native, which would tie the build to the
+      # CI machine's CPU (e.g. AVX-512) and crash on many users' PCs. OFF gives a
+      # portable AVX2 baseline (any Intel/AMD CPU from ~2013 on).
+      GGML_NATIVE: "OFF"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches app version
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match tauri.conf.json version ${version} (expected v${version})"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          # The real target dir is C:/wt (src-tauri/.cargo/config.toml); only the
+          # cargo registry/git caches are kept here.
+          cache-targets: false
+
+      # whisper-rs is built with the `vulkan` feature, which needs the Vulkan SDK
+      # (glslc + vulkan-1.lib) at build time.
+      - uses: jakoch/install-vulkan-sdk-action@v1
+        with:
+          cache: true
+          stripdown: true
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Build installer (and draft release on tags)
+        id: tauri
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          args: --bundles nsis,msi
+          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+          releaseName: Wispr Clone v__VERSION__
+          releaseDraft: true
+          prerelease: false
+          releaseBody: |
+            Offline voice dictation for Windows. Hold **Ctrl+Shift+Space**, talk, let go, and the text is typed where your cursor is.
+
+            ## Install
+            Download **wispr-clone___VERSION___x64-setup.exe** below and run it. No admin rights or developer tools needed.
+            (The `.msi` is the same app for IT-managed installs.)
+
+            Windows SmartScreen will say "Windows protected your PC" because the installer isn't code-signed. Click **More info → Run anyway**.
+
+            ## First run
+            Open Wispr Clone from the tray icon, pick a model and press **Download** (Base is about 150 MB). After that it works offline.
+
+            ## Requirements
+            - Windows 10 or 11 (64-bit) with a microphone
+            - A CPU with AVX2 (any Intel or AMD CPU from about 2013 on)
+            - Up-to-date graphics drivers (the app uses Vulkan for GPU speed-up)
+
+      - name: Upload installers as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wispr-clone-windows-installers
+          path: |
+            C:/wt/release/bundle/nsis/*.exe
+            C:/wt/release/bundle/msi/*.msi
+          if-no-files-found: error
+          retention-days: 14
